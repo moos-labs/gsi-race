@@ -174,8 +174,15 @@ if a.log:
             # exact refetch that produces the missing evidence.
             printed = len(lines) - 1 if header_run is not None else len(lines)
             if header_lines is not None and header_lines > printed:
+                # Same executable refetch_cmd as every other boot verdict
+                # (21:30 fix): this boots=0 path named refetch_with_--full
+                # but no command (real prescribed log 21:45, lane
+                # 50874721897 lines=153 printed=60), so the SKIP's fix
+                # was not runnable as printed.
                 trunc += (f" truncated_by_reader header_lines={header_lines}"
-                          f" printed_lines={printed} refetch_with_--full")
+                          f" printed_lines={printed} refetch_with_--full "
+                          f"refetch_cmd=\"loki_live.py --run {a.run} --mins 180 "
+                          f"--limit 2000 --grep 'Booting Linux|boot_completed=1' --full\"")
             # A grep for boot_completed alone excludes the Booting Linux
             # marker by construction, so this SKIP can never clear on that
             # input however healthy the lane is. Name the exact refetch
@@ -360,30 +367,70 @@ else:
 
 # ---- lane evidence: the milestone file ----
 def stream_gate_verdict(text):
-    """The LAST stream-gate line decides. An earlier clean line must not
-    PASS a lane whose final gate reads starts=2 ends=1 - that exact shape
-    is a stream killed at boot (proven fixture 20:45: clean line then
-    starts=2 ends=1 PASSed). No gate line at all returns None."""
+    """Tri-state (status, detail), or None when no gate line exists.
+
+    Counters alone cannot PASS (Ins, 21:45): a gate that dies between
+    entry and exit leaves an ENTRY and no EXIT, while its last state
+    line may still read ends=0 from an earlier clean check - counters
+    would grade that dead gate PASS. Only the ENTRY/EXIT pair separates
+    them, so PASS needs the last marker to be an EXIT with ends=0; a
+    trailing ENTRY FAILs entry_without_exit; counters with no pair are
+    UNGRADABLE (SKIP), never PASS. Counter fields are anchored on the
+    leading space: restarts= contains starts= and a greedy match reads
+    the restart count as the start count."""
+    markers = []
+    for ln in text.splitlines():
+        m = re.search(r"HARNESS-STREAM-GATE-(ENTRY|EXIT)\b", ln)
+        if m:
+            c = re.search(r" starts=(\d+) ends=(\d+)\b", ln)
+            markers.append((m.group(1), c))
+    if markers:
+        phase, c = markers[-1]
+        if phase == "ENTRY":
+            return ("FAIL", "reason=stream_gate_entry_without_exit")
+        if c is None:
+            return ("SKIP", "reason=stream_gate_exit_without_counters "
+                    "produce_gate_counters")
+        starts, ends = int(c.group(1)), int(c.group(2))
+        if starts >= 1 and ends == 0:
+            return ("PASS", f"gate_exit starts={starts} ends=0")
+        return ("FAIL", f"gate_exit starts={starts} ends={ends}")
     gates = [ln for ln in text.splitlines() if "stream-gate" in ln]
     if not gates:
         return None
-    return bool(re.search(r"stream-gate .*starts=[1-9]\d* ends=0\b", gates[-1]))
+    if re.search(r" starts=\d+ ends=\d+\b", gates[-1]):
+        return ("SKIP", "reason=stream_gate_counters_without_entry_exit_pair "
+                "produce_HARNESS-STREAM-GATE-ENTRY_EXIT")
+    return ("SKIP", "reason=stream_gate_line_without_counters "
+            "produce_gate_counters")
 
 if a.milestones:
     ms = pathlib.Path(a.milestones)
     if ms.exists():
-        ok = stream_gate_verdict(ms.read_text())
-        add("stream-milestones", "PASS" if ok else "FAIL",
-            f"source={a.milestones}")
+        verdict = stream_gate_verdict(ms.read_text())
+        if verdict is None:
+            add_absent("stream-milestones",
+                       f"reason=no stream-gate line in {a.milestones} "
+                       "produce_HARNESS-STREAM-GATE-ENTRY_EXIT")
+        elif verdict[0] == "SKIP":
+            add_absent("stream-milestones", verdict[1])
+        else:
+            add("stream-milestones", verdict[0],
+                f"source={a.milestones} {verdict[1]}")
     else:
         add("stream-milestones", "SKIP", f"reason=no milestones at {a.milestones}")
-elif log_text and "stream-gate" in log_text:
+elif log_text and ("stream-gate" in log_text
+                   or "HARNESS-STREAM-GATE-" in log_text):
     # Same route as win-evidence: a stream-gate line printed into the log is
-    # produced evidence. The last gate line decides: starts=N ends=0
-    # PASSes; a final gate line that does not close cleanly is a FAIL,
-    # not a SKIP, and an earlier clean line cannot override it.
-    ok = stream_gate_verdict(log_text)
-    add("stream-milestones", "PASS" if ok else "FAIL", "source=log")
+    # produced evidence. The ENTRY/EXIT pair decides (see verdict above);
+    # counters alone no longer PASS.
+    verdict = stream_gate_verdict(log_text)
+    if verdict is None or verdict[0] == "SKIP":
+        add_absent("stream-milestones",
+                   verdict[1] if verdict else
+                   "reason=no stream-gate line in the log")
+    else:
+        add("stream-milestones", verdict[0], f"source=log {verdict[1]}")
 else:
     add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output and no stream-gate line in the log")
 
@@ -397,7 +444,8 @@ else:
 # Focus evidence is scoped to the last boot, like boot_completed: a
 # launcher focus left by the base VM PASSed the image (proven fixture
 # 21:00: Quickstep before the second Booting Linux, no focus after).
-focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_tail or log_text)
+focus_matches = list(re.finditer(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_tail or log_text))
+focus_hits = [m.group(1) for m in focus_matches]
 if not focus_hits:
     # An ANR window line in logcat (Window{... Application Not Responding})
     # is not focus evidence - it does not say who holds the screen now, so
@@ -424,6 +472,16 @@ elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationSha
                "NotificationShade": "notification_shade_holds_screen",
                "Application Not Responding": "anr_dialog_holds_screen"}[focus_hits[-1]]
     add("focus-dialog", "FAIL", f"source=log top_resumed={focus_hits[-1]} {verdict}")
+elif any(m.start() > focus_matches[-1].start() for m in
+         re.finditer(r"Application Not Responding", log_tail or log_text)):
+    # Stale focus must not PASS over a later ANR window (proven fixture
+    # 21:45: QuickstepLauncher focus, then Window{Application Not
+    # Responding: com.android.systemui} after it, PASSed). The window
+    # alone still does not FAIL (20:45 agreement - it does not say who
+    # holds the screen now), but the PASS evidence predates it, so the
+    # verdict is UNPROVEN until a raw focus line after the window.
+    add_absent("focus-dialog", f"source=log top_resumed={focus_hits[-1]} "
+               "reason=anr_window_after_last_focus produce_raw_mCurrentFocus_line")
 else:
     add("focus-dialog", "PASS", f"source=log top_resumed={focus_hits[-1]}")
 
