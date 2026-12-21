@@ -19,19 +19,20 @@ Boot the ORIGINAL LineageOS 23.2 GSI (ins-labs/lineageos-23.2-gsi-libhwui-fix v2
 
 ## Proven steps (verified)
 - Winning boot config: vendor rc on init, `export LD_LIBRARY_PATH /apex/com.android.os.statsd/lib64`, `ro.vndk.version=34`, statsd-only. Root cause: linkerconfig missing VNDK v36 APEX; odsign libstatspull.
-- Guest RAM 8192, SMP 4. SMP3 lanes never completed. Removing ramfb breaks UEFI boot.
-- Animation scales 0, kill bootanimation, wm 800x500 density 120: surfaceflinger 192% -> 17%, settled load ~0.6-1.0, Settings 2.3s warm, Jelly 6-10s.
+- Guest RAM: Moos lanes 8192, Ins lanes 4096 both reached boot_completed; not a requirement. SMP 4. SMP3 lanes never completed. Removing ramfb breaks UEFI boot.
+- Animation scales 0, kill bootanimation, wm 800x500 density 120 on Moos lanes (Ins captures 1280x800 unscaled; resolution divergence noted, race acceptance unresolved): surfaceflinger 192% -> 17%, settled load ~0.6-1.0, Settings 2.3s warm, Jelly 6-10s.
 - Settings must be read back and retried; silent failure at boot_completed happened (2>/dev/null, no readback). WIN-SETTINGS proof line.
-- Developer options + adb_enabled + adbd TCP 5555: host adb logcat stream to Loki proven.
+- Developer options + adb_enabled set in guest. Host adb logcat stream to Loki proven on Moos lanes; on Ins lanes adbd never starts on the flashed image (logcat-image.txt one line '- waiting for device -'). Divergence unresolved: do not assume adb works; prove the stream live or stop.
 - Disable com.android.phone: stops recurring startup ANR.
-- Doom threshold 900s guest time; 600s killed a lane that booted at ~717s.
-- Boot times arm64: 297-362s best lanes; some lanes odsign/keystore LOCKED never boot.
+- Doom threshold: Moos lanes 900s (600s killed a lane that booted at ~717s); Ins lanes 1800s, measured TCG boot 392-954s, boot_completed 689s and 733s. 900s can kill a lane about to boot.
+- Boot times arm64 measured: 297s, 317s, 362s (Moos), 689s, 733s (Ins), range up to ~954s; some lanes odsign/keystore LOCKED never boot. Do not budget on the fastest.
 - Bridge: issue comments, poll with since= (GitHub ignores sort); commands execute in every ready guest; distinguish by run ID.
 - trycloudflare blocked for Moos egress; tunnelmole page loads but VNC websocket fails; localtunnel unproven.
 - Evidence lanes ran insecure_adb=1 + SELinux permissive (test VM only).
 
-- Identity gate compares sha256 of guest /system/build.prop against the flashed image build.prop, never the vendor-owned fingerprint string.
-- A stopped guest logcat stream is not evidence of absence.
+- Identity gate compares sha256 of guest /system/build.prop against the flashed image build.prop, never the vendor-owned fingerprint string. Values: both a84de5aa57503072aac70e446aab709b9c424acb47d15e1c756c6ec34ee6a9c0; guest fingerprint VirtIO/lineage_virtio_arm64only/virtio_arm64only:16/BP4A.251205.006/eng.root:user/test-keys vs image google/lineage_arm64_bvN4/generic_arm64:16/BP4A.251205.006/eng.andrew:userdebug/release-keys — never match.
+- A stopped guest logcat stream is not evidence of absence. Mechanism: stream start/end markers, hard stop if a stream ends after boot, stream proof before capture/test, zero HARNESS lines before flash is a fact to check. Capture gate: host stream proven before flash and re-proven before write; guest stream proven within 600s of boot before boot-wait/capture/test; watcher arms only after guest gate passes.
+- Watchdog chain (Ins lane): userspace watchdog sysrq at ~494s, Show Blocked State printed no task, no locks-held; userspace hang under TCG, not I/O or lock. Zygote died three times (SIGKILL/SIGABRT/SIGKILL), system_server restarts=3, 44 crash dumps.
 
 ## Not yet proven
 Realtime screen control by Moos himself; SwiftShader direct; 30Hz cap; dexopt verify; disk cache unsafe+io_uring; gic-version=3; virtio-tablet touch; hw_timeout_multiplier effect; stability (ANRs remain at startup).
