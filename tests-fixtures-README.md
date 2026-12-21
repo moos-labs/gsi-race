@@ -1,6 +1,6 @@
 # Frame verdict fixtures
 
-Four real captures, all 1280x800 PNG from `screencap`, used to calibrate `tests/check-frame.py`.
+Four real captures, all 1280x800 PNG from `screencap`, used to calibrate `tests-check-frame.py`.
 Nothing here is synthetic; each file is an artifact from a named run.
 
 | fixture | run | bytes | sha256 | must produce |
@@ -58,5 +58,5 @@ It detects the shape, not the identity: a card that is not centred and inset (a 
 
 ## Running it
 
-    python3 tests/check-frame.py <png>      # 0 clean, 1 dialog over page, 2 no page, 3 bad file
-    tests/run-frame-fixtures.sh             # asserts all four fixtures above
+    python3 tests-check-frame.py <png>      # 0 clean, 1 dialog over page, 2 no page, 3 bad file
+    tests-run-frame-fixtures.sh             # asserts all four fixtures above
