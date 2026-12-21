@@ -128,12 +128,14 @@ if a.log:
         # boot marker, and its run_id is the exact value to match.
         header_run = None
         header_lines = None
+        header_query = ""
         lines = t.splitlines(True)
         if lines and lines[0].startswith("loki_live "):
             m = re.search(r'run_id="([^"]+)"', lines[0])
             header_run = m.group(1) if m else ""
             lm = re.search(r"lines=(\d+)", lines[0])
             header_lines = int(lm.group(1)) if lm else None
+            header_query = lines[0]
             t = "".join(lines[1:])
         log_text = t
         tail, boots = last_boot(t)
@@ -147,6 +149,12 @@ if a.log:
             # limit, not by accepting a proxy series that cannot tell the
             # image from the base VM.
             trunc = " truncated_at_cap=200 refetch_with_larger_limit" if header_lines == 200 else ""
+            # A grep for boot_completed alone excludes the Booting Linux
+            # marker by construction, so this SKIP can never clear on that
+            # input however healthy the lane is. Name the exact refetch
+            # grep that produces scoped evidence instead of a bare SKIP.
+            if "boot_completed" in header_query and "Booting" not in header_query:
+                trunc += " marker_excluded_by_grep refetch_grep='Booting Linux|boot_completed=1'"
             add("boot_completed", "SKIP",
                 "reason=no boot marker in log, boot_completed unscoped "
                 f"boot_completed={'yes' if bc else 'no'}{trunc}")
