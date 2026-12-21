@@ -149,6 +149,15 @@ if a.log:
             # limit, not by accepting a proxy series that cannot tell the
             # image from the base VM.
             trunc = " truncated_at_cap=200 refetch_with_larger_limit" if header_lines == 200 else ""
+            # loki_live prints only the last 60 lines unless --full, while
+            # its header counts every matched line. When header_lines
+            # exceeds the printed lines, the boot marker may have been
+            # dropped by the reader, not missing from the lane: name the
+            # exact refetch that produces the missing evidence.
+            printed = len(lines) - 1 if header_run is not None else len(lines)
+            if header_lines is not None and header_lines > printed:
+                trunc += (f" truncated_by_reader header_lines={header_lines}"
+                          f" printed_lines={printed} refetch_with_--full")
             # A grep for boot_completed alone excludes the Booting Linux
             # marker by construction, so this SKIP can never clear on that
             # input however healthy the lane is. Name the exact refetch
