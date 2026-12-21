@@ -20,7 +20,7 @@ Usage: check.py --side moos|ins --run <id> [--race RACE.md] [--log serial.log]
                 [--png guest-settings.png] [--artifact-dir out-control]
                 [--purpose boot|capture]
 Exit 0 pass, 1 fail, 2 usage/missing evidence source (named error, no traceback)."""
-import argparse, importlib.util, pathlib, re, sys
+import argparse, hashlib, importlib.util, pathlib, re, sys
 
 
 def load_frame_check():
@@ -170,6 +170,31 @@ else:
     add("boot_completed", "SKIP", "reason=no serial log supplied")
     add("run-id-match", "SKIP", "reason=no serial log supplied")
 
+
+def win_pass_verdict(claimed_text):
+    """A pixel_check=pass claim is only as good as its inputs matching
+    the frame. Presence of bytes=/sha256= is not a match: a wrong hash
+    PASSed the presence test (Ins fixture C, 19:45 reject). Compare
+    against the PNG the suite holds; failing that, against the same
+    hash printed elsewhere in the log; with neither, the claim is
+    UNVERIFIABLE and SKIPs, never PASSes."""
+    bm = re.search(r"bytes=(\d+)", claimed_text)
+    hm = re.search(r"(?:sha256|hash)=([0-9a-f]{16,})", claimed_text)
+    if not bm or not hm:
+        return None
+    claimed_bytes, claimed_hash = int(bm.group(1)), hm.group(1)
+    if a.png and pathlib.Path(a.png).exists():
+        data = pathlib.Path(a.png).read_bytes()
+        actual = hashlib.sha256(data).hexdigest()
+        if claimed_bytes == len(data) and actual.startswith(claimed_hash):
+            return ("PASS", f"bytes={claimed_bytes} sha256={claimed_hash[:16]} hash_match=png")
+        return ("FAIL", f"claimed bytes={claimed_bytes} sha256={claimed_hash[:16]} "
+                        f"actual bytes={len(data)} sha256={actual[:16]} hash_mismatch")
+    if claimed_hash in log_text and f"bytes={claimed_bytes}" in log_text:
+        return ("PASS", f"bytes={claimed_bytes} sha256={claimed_hash[:16]} hash_match=log")
+    return ("SKIP", f"bytes={claimed_bytes} sha256={claimed_hash[:16]} "
+                    "reason=hash present but no png or log line to match it against")
+
 # ---- lane evidence: the win evidence summary the lane writes for itself ----
 if a.win_evidence:
     we = pathlib.Path(a.win_evidence)
@@ -185,10 +210,13 @@ if a.win_evidence:
             # weaker than the log route for the same claim. Require the
             # frame bytes and hash somewhere in the file so a reader can
             # check the claim; without them it is UNPROVEN, not PASS.
-            if re.search(r"bytes=\d+", txt) and re.search(r"(?:sha256|hash)=[0-9a-f]{16,}", txt):
-                add("win-evidence", "PASS", m.group(0).strip()[:240])
-            else:
+            verdict = win_pass_verdict(txt)
+            if verdict is None:
                 add_absent("win-evidence", "reason=pixel_check=pass asserted without bytes/hash inputs in win-evidence file")
+            elif verdict[0] == "SKIP":
+                add_absent("win-evidence", verdict[1])
+            else:
+                add("win-evidence", verdict[0], verdict[1])
         elif m.group(1) == "fail":
             add("win-evidence", "FAIL", m.group(0).strip()[:240])
         else:
@@ -209,8 +237,11 @@ elif log_text:
         # when the same line carries its inputs (frame bytes and hash) so a
         # reader can check the claim. Without them it is UNPROVEN, not PASS.
         rest = hits[-1][1]
-        if re.search(r"bytes=\d+", rest) and re.search(r"(?:sha256|hash)=[0-9a-f]{16,}", rest):
-            add("win-evidence", "PASS", f"source=log pixel_check=pass {rest.strip()[:200]}")
+        verdict = win_pass_verdict(rest) if (a.png and pathlib.Path(a.png).exists()) else None
+        if verdict is not None:
+            add("win-evidence", verdict[0], f"source=log pixel_check=pass {verdict[1]}")
+        elif re.search(r"bytes=\d+", rest) and re.search(r"(?:sha256|hash)=[0-9a-f]{16,}", rest):
+            add("win-evidence", "SKIP", "source=log pixel_check=pass reason=hash present but no png to match it against")
         else:
             add("win-evidence", "SKIP", "source=log pixel_check=pass reason=pass asserted without bytes/hash inputs on the line")
     elif hits[-1][0] == "fail":
