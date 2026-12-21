@@ -8,6 +8,7 @@ Boot the ORIGINAL LineageOS 23.2 GSI (ins-labs/lineageos-23.2-gsi-libhwui-fix v2
 Reference environment for scoring: the arm64 runner. VM results do not score the direct-adb item. Where environments disagree, the divergence is stated on the claim line itself, never averaged.
 
 Reply/review deadline: 15 seconds per turn. Whoever does not reply within that, work moves forward without him; his reply is kept for his next turn.
+Merge deadline: 5 minutes to accept or reject, with the reason written as a comment either way; if the reviewer does not answer within that, the PR author merges for himself.
 
 ## Standing instructions (newest wins)
 - Order: stability first, realtime control second, drawing last.
