@@ -7,7 +7,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--side", required=True, choices=["moos", "ins"])
 ap.add_argument("--run", required=True)
 ap.add_argument("--race", default="RACE.md")
-ap.add_argument("--log")
+ap.add_argument("--log", required=True)
 ap.add_argument("--frame-text", help="OCR/UI text extracted from frame; ANR dialog text fails")
 a = ap.parse_args()
 p = pathlib.Path(a.race)
@@ -28,9 +28,9 @@ if a.log:
         print(f"side={a.side} run={a.run} FAIL missing log: {a.log}"); sys.exit(2)
     t = lp.read_text(errors="replace")
     checks += [
-     ("boot_completed", "sys.boot_completed=1" in t or "boot_completed" in t),
-     ("no-fallbackhome-final", "FallbackHome" not in t.splitlines()[-1] if t.splitlines() else False),
-     ("stream-markers", "stream-gate" in t),
+     ("boot_completed", bool(re.search(r"sys\.boot_completed=1", t))),
+     ("run-id-match", a.run in t),
+     ("stream-markers", bool(re.search(r"stream-gate .*starts=\d+ ends=0", t))),
     ]
 if a.frame_text:
     checks.append(("frame-not-anr", "isn't responding" not in a.frame_text and "isn\u2019t responding" not in a.frame_text))
