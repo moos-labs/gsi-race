@@ -298,7 +298,11 @@ if a.win_evidence:
     we = pathlib.Path(a.win_evidence)
     if we.exists():
         txt = we.read_text(errors="replace")
-        m = re.search(r"^pixel_check=(\w+)(.*)$", txt, re.M)
+        # Last verdict wins, same as the log route: the file route read
+        # the FIRST pixel_check line, so pass-then-fail in one file
+        # PASSed on the stale pass (proven fixture 22:00).
+        _ms = list(re.finditer(r"^pixel_check=(\w+)(.*)$", txt, re.M))
+        m = _ms[-1] if _ms else None
         if not m:
             add_absent("win-evidence", f"reason={a.win_evidence} has no pixel_check line")
         elif m.group(1) == "pass":
@@ -353,8 +357,29 @@ else:
 if a.png:
     png = pathlib.Path(a.png)
     if png.exists():
-        add("frame-pixel", "PASS" if png.stat().st_size > 30000 else "FAIL",
-            f"bytes={png.stat().st_size}")
+        # Size alone PASSed 40000B of junk (proven fixture 22:00);
+        # frame-pixel must at least be a PNG.
+        _data = png.read_bytes()
+        _is_png = _data[:8] == b"\x89PNG\r\n\x1a\n"
+        # Ins strengthening 22:00: where the artifact records w=/h=,
+        # IHDR dimensions must match them - a PNG of the wrong size
+        # is not the frame the lane claims.
+        _dim_note = ""
+        _dim_ok = True
+        if _is_png and len(_data) >= 24 and _data[12:16] == b"IHDR":
+            _w = int.from_bytes(_data[16:20], "big")
+            _h = int.from_bytes(_data[20:24], "big")
+            _dim_note = f" w={_w} h={_h}"
+            _claim = log_text
+            if a.win_evidence and pathlib.Path(a.win_evidence).exists():
+                _claim += pathlib.Path(a.win_evidence).read_text(errors="replace")
+            _cw = re.search(r"\bw=(\d+)", _claim)
+            _ch = re.search(r"\bh=(\d+)", _claim)
+            if _cw and _ch and (int(_cw.group(1)) != _w or int(_ch.group(1)) != _h):
+                _dim_ok = False
+                _dim_note += f" claimed_w={_cw.group(1)} claimed_h={_ch.group(1)} reason=ihdr_dimension_mismatch"
+        add("frame-pixel", "PASS" if (_is_png and _dim_ok and png.stat().st_size > 30000) else "FAIL",
+            f"bytes={png.stat().st_size}" + _dim_note + ("" if _is_png else " reason=not_a_png"))
         frame_code, frame_reason, _frame_lines = load_frame_check().verdict(png)
         add("frame-dialog", "PASS" if frame_code == 0 else "FAIL",
             f"frame_exit={frame_code} reason={frame_reason}")
@@ -386,6 +411,12 @@ def stream_gate_verdict(text):
             markers.append((m.group(1), c))
     if markers:
         phase, c = markers[-1]
+        if phase == "EXIT" and not any(ph == "ENTRY" for ph, _ in markers[:-1]):
+            # A lone EXIT PASSed with no ENTRY ever (proven fixture
+            # 22:00): the pair rule checked only the last marker, so a
+            # forged/stale EXIT graded a gate that never entered.
+            return ("SKIP", "reason=stream_gate_exit_without_entry "
+                    "produce_HARNESS-STREAM-GATE-ENTRY_EXIT_pair")
         if phase == "ENTRY":
             return ("FAIL", "reason=stream_gate_entry_without_exit")
         if c is None:
