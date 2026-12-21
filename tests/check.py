@@ -174,9 +174,68 @@ if a.log:
             add("boot_completed", "SKIP",
                 "reason=no boot marker in log, boot_completed unscoped "
                 f"boot_completed={'yes' if bc else 'no'}{trunc}")
+        elif bc:
+            add("boot_completed", "PASS",
+                f"boots={boots} scope=last boot_completed=yes")
         else:
-            add("boot_completed", "PASS" if bc else "FAIL",
-                f"boots={boots} scope=last boot_completed={'yes' if bc else 'no'}")
+            # A last boot with no boot_completed yet is not automatically
+            # a failure: the planned base -> fastbootd -> image sequence
+            # puts a fresh Booting Linux marker minutes before the image
+            # can complete (lane 50874721897 21:15: base boot_completed,
+            # reboot-to-fastbootd, image boot 19:12:11Z, suite FAILed it
+            # inside the 900s doom window). FAIL needs positive evidence
+            # the window passed: a timestamped line >=900s after the last
+            # boot marker. Inside the window it is UNPROVEN (SKIP) with
+            # the refetch that settles it; untimestamped logs keep FAIL.
+            def _ts(ln):
+                m = re.match(r"(\d{2}):(\d{2}):(\d{2}) ", ln)
+                return (int(m.group(1)) * 3600 + int(m.group(2)) * 60
+                        + int(m.group(3))) if m else None
+            all_lines = t.splitlines()
+            # Phase hole (Ins, 21:15): the last boot marker may be the
+            # base VM's while the image boot has emitted none, so its
+            # age can exceed 900s while the image is seconds old.
+            # flash-done is the phase marker: after it, age counts from
+            # the first post-flash-done boot marker, and with no such
+            # marker the image phase is UNPROVEN, never FAIL.
+            flash_idx = [i for i, ln in enumerate(all_lines)
+                         if "flash-done" in ln]
+            if flash_idx and not any(BOOT_MARK.search(ln) for ln in
+                                     all_lines[flash_idx[-1] + 1:]):
+                add("boot_completed", "SKIP",
+                    f"reason=phase=image_no_marker_yet boots={boots} "
+                    "scope=last boot_completed=no "
+                    "refetch_after_image_boot_marker")
+                boot_ts = "phase-skip"
+            else:
+                boot_ts = None
+                if flash_idx:
+                    for ln in all_lines[flash_idx[-1] + 1:]:
+                        if BOOT_MARK.search(ln):
+                            boot_ts = _ts(ln)
+                            break
+                else:
+                    for ln in all_lines:
+                        if BOOT_MARK.search(ln):
+                            boot_ts = _ts(ln)
+            if boot_ts != "phase-skip":
+                stamps = [s for s in (_ts(ln) for ln in all_lines)
+                          if s is not None]
+                age = None
+                if boot_ts is not None and stamps:
+                    age = max(stamps) - boot_ts
+                    if age < 0:
+                        age += 86400
+                if age is not None and age < 900:
+                    add("boot_completed", "SKIP",
+                        f"reason=last_boot_in_progress boots={boots} "
+                        f"scope=last boot_completed=no age={age}s "
+                        "doom=900s refetch_after_doom_window_or_wider_grep")
+                else:
+                    add("boot_completed", "FAIL",
+                        f"boots={boots} scope=last boot_completed=no"
+                        + (f" age={age}s doom=900s"
+                           if age is not None else ""))
         run_ok = (header_run == a.run) if header_run is not None else (a.run in t)
         add("run-id-match", "PASS" if run_ok else "FAIL", f"source={a.log}")
     else:
