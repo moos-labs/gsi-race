@@ -127,10 +127,13 @@ if a.log:
         # provenance, not lane evidence. Its query text must not count as a
         # boot marker, and its run_id is the exact value to match.
         header_run = None
+        header_lines = None
         lines = t.splitlines(True)
         if lines and lines[0].startswith("loki_live "):
             m = re.search(r'run_id="([^"]+)"', lines[0])
             header_run = m.group(1) if m else ""
+            lm = re.search(r"lines=(\d+)", lines[0])
+            header_lines = int(lm.group(1)) if lm else None
             t = "".join(lines[1:])
         log_text = t
         tail, boots = last_boot(t)
@@ -138,9 +141,15 @@ if a.log:
         if boots == 0:
             # Unscoped: a boot_completed with no boot marker cannot be told
             # apart from the base VM's. That is UNPROVEN, never a PASS.
+            # A header at the old 200-line cap means the reader truncated
+            # the log (direction=backward) and the boot marker aged out:
+            # name that, so the SKIP is fixed by re-fetching with a larger
+            # limit, not by accepting a proxy series that cannot tell the
+            # image from the base VM.
+            trunc = " truncated_at_cap=200 refetch_with_larger_limit" if header_lines == 200 else ""
             add("boot_completed", "SKIP",
                 "reason=no boot marker in log, boot_completed unscoped "
-                f"boot_completed={'yes' if bc else 'no'}")
+                f"boot_completed={'yes' if bc else 'no'}{trunc}")
         else:
             add("boot_completed", "PASS" if bc else "FAIL",
                 f"boots={boots} scope=last boot_completed={'yes' if bc else 'no'}")
