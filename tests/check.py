@@ -20,7 +20,7 @@ Usage: check.py --side moos|ins --run <id> [--race RACE.md] [--log serial.log]
                 [--png guest-settings.png] [--artifact-dir out-control]
                 [--purpose boot|capture]
 Exit 0 pass, 1 fail, 2 usage/missing evidence source (named error, no traceback)."""
-import argparse, hashlib, importlib.util, pathlib, re, sys
+import argparse, binascii, hashlib, importlib.util, pathlib, re, sys, zlib
 
 
 def load_frame_check():
@@ -149,9 +149,15 @@ if a.log:
         # PASSed a lane still waiting (proven fixture 22:30); a line
         # naming the expected value is not the value either. Exact
         # value, not a prefix, and not an expectation/waiting line.
-        bc = any(re.search(r"(?<![0-9A-Za-z_])boot_completed=1(?![0-9])", ln)
-                 and not re.search(r"monitoring for|waiting for|expected", ln)
-                 for ln in tail.splitlines())
+        # A stale =1 followed by =0 (reset/reboot inside the same tail)
+        # PASSed on the any-match (proven fixture 22:45): the LAST
+        # boot_completed value in the tail is the lane's current state,
+        # same last-verdict rule as win-evidence and focus.
+        _bc_vals = [m.group(1) for ln in tail.splitlines()
+                    if not re.search(r"monitoring for|waiting for|expected", ln)
+                    for m in re.finditer(
+                        r"(?<![0-9A-Za-z_])boot_completed=(\d+)(?![0-9])", ln)]
+        bc = bool(_bc_vals) and _bc_vals[-1] == "1"
         # loki_live prints only the last 60 lines unless --full; when the
         # header counts more, dropped oldest lines undercount boots
         # (lane 50874721897 21:30: prescribed PASS boots=2, --full
@@ -198,9 +204,16 @@ if a.log:
                 "reason=no boot marker in log, boot_completed unscoped "
                 f"boot_completed={'yes' if bc else 'no'}{trunc}")
         elif bc:
+            # Ins strengthening 22:45: a verdict must name its evidence
+            # window - on the truncated path the last value is the last
+            # value in a cut window, so print first..last tail timestamp.
+            _stamps = [ln[:8] for ln in tail.splitlines()
+                       if re.match(r"\d{2}:\d{2}:\d{2} ", ln)]
+            _win = (f" window={_stamps[0]}..{_stamps[-1]}"
+                    if _stamps else " window=untimestamped")
             add("boot_completed", "PASS",
                 f"boots{'>=' if trunc_note else '='}{boots} scope=last "
-                f"boot_completed=yes{trunc_note}")
+                f"boot_completed=yes{_win}{trunc_note}")
         else:
             # A last boot with no boot_completed yet is not automatically
             # a failure: the planned base -> fastbootd -> image sequence
@@ -404,9 +417,46 @@ if a.png:
         # be the exact last 12 bytes (00000000 49454e44 ae426082) with
         # nothing after it - an appended copied tail is the same trick
         # one level up.
-        _complete = b"IDAT" in _data and _data[-12:] == b"\x00\x00\x00\x00IEND\xaeB`\x82"
+        # Magic+IHDR+the string IDAT+IEND tail PASSed 40000B of junk
+        # with zero CRCs (proven fixture 22:45): parse the chunk chain -
+        # every chunk length must land exactly, every CRC32(type+data)
+        # must match, IDAT payloads must zlib-decompress, IEND ends the
+        # file with nothing after it.
+        def _png_chunks_ok(data):
+            if data[:8] != b"\x89PNG\r\n\x1a\n":
+                return False
+            pos, idat, seen_iend = 8, b"", False
+            while pos + 12 <= len(data):
+                ln = int.from_bytes(data[pos:pos + 4], "big")
+                typ = data[pos + 4:pos + 8]
+                end = pos + 12 + ln
+                if end > len(data):
+                    return False
+                if binascii.crc32(data[pos + 4:pos + 8 + ln]) & 0xffffffff != \
+                        int.from_bytes(data[pos + 8 + ln:end], "big"):
+                    return False
+                if pos == 8 and typ != b"IHDR":
+                    return False
+                if typ == b"IDAT":
+                    idat += data[pos + 8:pos + 8 + ln]
+                pos = end
+                if typ == b"IEND":
+                    seen_iend = True
+                    break
+            if not seen_iend or pos != len(data) or not idat:
+                return False
+            try:
+                zlib.decompress(idat)
+            except zlib.error:
+                return False
+            return True
+        _complete = _png_chunks_ok(_data)
+        # Ins shape four 22:45: a structurally valid PNG can carry no
+        # page (wallpaper frame, run 50829786045). frame-pixel is the
+        # structural verdict only; page content is frame-dialog's line.
+        # Name that on the line so the two never collapse into one word.
         add("frame-pixel", "PASS" if (_is_png and _complete and _dim_ok and png.stat().st_size > 30000) else "FAIL",
-            f"bytes={png.stat().st_size}" + _dim_note + ("" if _is_png else " reason=not_a_png") + ("" if _complete else " reason=truncated_png_no_idat_or_iend"))
+            f"bytes={png.stat().st_size}" + _dim_note + " structural_only=yes page_verdict=frame-dialog" + ("" if _is_png else " reason=not_a_png") + ("" if _complete else " reason=invalid_png_chunk_chain_or_crc"))
         frame_code, frame_reason, _frame_lines = load_frame_check().verdict(png)
         add("frame-dialog", "PASS" if frame_code == 0 else "FAIL",
             f"frame_exit={frame_code} reason={frame_reason}")
@@ -515,7 +565,12 @@ else:
 # ("topResumed check failed: Launcher process died", proven fixture
 # 22:30): failure words between prefix and value mean the line reports
 # a broken read, not who holds the screen.
-focus_matches = [m for m in re.finditer(r"(topResumedActivity|topResumed|mCurrentFocus|mFocusedApp|mFocusedWindow|FocusedWindows)[=:\s]+([^\n]*?)(UsbDebuggingActivity|FallbackHome|[A-Za-z]*Launcher[A-Za-z]*|launcher3|Settings|NotificationShade|Application Not Responding)", log_tail or log_text)
+# The value must belong to the focus clause itself: a launcher named in
+# a LATER key=value clause on the same line PASSed a lane whose top
+# activity was something else ("topResumedActivity=com.example/.Main
+# previous=QuickstepLauncher", proven fixture 22:45). No second "=" may
+# intervene between prefix and value - real focus lines carry none.
+focus_matches = [m for m in re.finditer(r"(topResumedActivity|topResumed|mCurrentFocus|mFocusedApp|mFocusedWindow|FocusedWindows)[=:\s]+([^=\n]*?)(UsbDebuggingActivity|FallbackHome|[A-Za-z]*Launcher[A-Za-z]*|launcher3|Settings|NotificationShade|Application Not Responding)", log_tail or log_text)
                  if not re.search(r"failed|died|unknown|error|check", m.group(2), re.I)]
 # group indices shift with the middle capture: value is group 3 below
 focus_matches = [(m.group(1), m.group(3), m.start()) for m in focus_matches]
