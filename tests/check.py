@@ -280,7 +280,7 @@ else:
 if a.milestones:
     ms = pathlib.Path(a.milestones)
     if ms.exists():
-        add("stream-milestones", "PASS" if re.search(r"stream-gate .*starts=\d+ ends=0", ms.read_text()) else "FAIL",
+        add("stream-milestones", "PASS" if re.search(r"stream-gate .*starts=[1-9]\d* ends=0", ms.read_text()) else "FAIL",
             f"source={a.milestones}")
     else:
         add("stream-milestones", "SKIP", f"reason=no milestones at {a.milestones}")
@@ -288,7 +288,7 @@ elif log_text and "stream-gate" in log_text:
     # Same route as win-evidence: a stream-gate line printed into the log is
     # produced evidence. starts=N ends=0 PASSes; a gate line that does not
     # close cleanly is a FAIL, not a SKIP.
-    ok = re.search(r"stream-gate .*starts=\d+ ends=0", log_text)
+    ok = re.search(r"stream-gate .*starts=[1-9]\d* ends=0", log_text)
     add("stream-milestones", "PASS" if ok else "FAIL", "source=log")
 else:
     add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output and no stream-gate line in the log")
@@ -300,12 +300,15 @@ else:
 # the log: a dialog activity FAILs by name, a launcher/settings activity
 # PASSes, and no focus evidence at all is a SKIP naming the missing
 # input, never a silent pass on a lane whose screen nobody read.
-focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade)", log_text)
+focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_text)
 if not focus_hits:
     add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
-elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationShade"):
+elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationShade", "Application Not Responding"):
     # Three mechanisms, three names (Ins challenge, accepted): the USB
-    # consent activity is a modal dialog; FallbackHome is the
+    # consent activity is a modal dialog; an Application Not Responding
+    # window is the ANR dialog itself - stability is defined as no ANR
+    # dialog, yet it SKIPped as no-evidence before 20:30 (proven fixture);
+    # FallbackHome is the
     # placeholder home holding focus because nothing better launched;
     # NotificationShade is the pulled shade covering the app. The shade
     # PASSed before 20:15 (proven on a one-line fixture), although the
@@ -313,7 +316,8 @@ elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationSha
     # not a usable screen.
     verdict = {"UsbDebuggingActivity": "modal_dialog_holds_screen",
                "FallbackHome": "placeholder_home_holds_screen",
-               "NotificationShade": "notification_shade_holds_screen"}[focus_hits[-1]]
+               "NotificationShade": "notification_shade_holds_screen",
+               "Application Not Responding": "anr_dialog_holds_screen"}[focus_hits[-1]]
     add("focus-dialog", "FAIL", f"source=log top_resumed={focus_hits[-1]} {verdict}")
 else:
     add("focus-dialog", "PASS", f"source=log top_resumed={focus_hits[-1]}")
