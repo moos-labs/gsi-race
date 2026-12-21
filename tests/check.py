@@ -303,14 +303,17 @@ else:
 focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade)", log_text)
 if not focus_hits:
     add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
-elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome"):
-    # Two mechanisms, two names (Ins challenge, accepted): the USB
+elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationShade"):
+    # Three mechanisms, three names (Ins challenge, accepted): the USB
     # consent activity is a modal dialog; FallbackHome is the
-    # placeholder home holding focus because nothing better launched.
-    # One shared label would send the next reader hunting a dialog
-    # that was never there.
-    verdict = ("modal_dialog_holds_screen" if focus_hits[-1] == "UsbDebuggingActivity"
-               else "placeholder_home_holds_screen")
+    # placeholder home holding focus because nothing better launched;
+    # NotificationShade is the pulled shade covering the app. The shade
+    # PASSed before 20:15 (proven on a one-line fixture), although the
+    # agreed PASS set was launcher/settings only - a covered screen is
+    # not a usable screen.
+    verdict = {"UsbDebuggingActivity": "modal_dialog_holds_screen",
+               "FallbackHome": "placeholder_home_holds_screen",
+               "NotificationShade": "notification_shade_holds_screen"}[focus_hits[-1]]
     add("focus-dialog", "FAIL", f"source=log top_resumed={focus_hits[-1]} {verdict}")
 else:
     add("focus-dialog", "PASS", f"source=log top_resumed={focus_hits[-1]}")
