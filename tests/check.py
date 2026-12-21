@@ -122,11 +122,28 @@ if a.log:
     lp = pathlib.Path(a.log)
     if lp.exists():
         t = lp.read_text(errors="replace")
+        # A loki_live log starts with a header naming the query; that header is
+        # provenance, not lane evidence. Its query text must not count as a
+        # boot marker, and its run_id is the exact value to match.
+        header_run = None
+        lines = t.splitlines(True)
+        if lines and lines[0].startswith("loki_live "):
+            m = re.search(r'run_id="([^"]+)"', lines[0])
+            header_run = m.group(1) if m else ""
+            t = "".join(lines[1:])
         tail, boots = last_boot(t)
         bc = re.search(r"sys\.boot_completed=1", tail)
-        add("boot_completed", "PASS" if bc else "FAIL",
-            f"boots={boots} scope=last boot_completed={'yes' if bc else 'no'}")
-        add("run-id-match", "PASS" if a.run in t else "FAIL", f"source={a.log}")
+        if boots == 0:
+            # Unscoped: a boot_completed with no boot marker cannot be told
+            # apart from the base VM's. That is UNPROVEN, never a PASS.
+            add("boot_completed", "SKIP",
+                "reason=no boot marker in log, boot_completed unscoped "
+                f"boot_completed={'yes' if bc else 'no'}")
+        else:
+            add("boot_completed", "PASS" if bc else "FAIL",
+                f"boots={boots} scope=last boot_completed={'yes' if bc else 'no'}")
+        run_ok = (header_run == a.run) if header_run is not None else (a.run in t)
+        add("run-id-match", "PASS" if run_ok else "FAIL", f"source={a.log}")
     else:
         add("boot_completed", "SKIP", f"reason=no log at {a.log}")
         add("run-id-match", "SKIP", f"reason=no log at {a.log}")
