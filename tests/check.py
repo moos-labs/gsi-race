@@ -36,6 +36,6 @@ if a.frame_text:
     checks.append(("frame-not-anr", "isn't responding" not in a.frame_text and "isn\u2019t responding" not in a.frame_text))
 fails = 0
 for n, ok in checks:
-    print(f"side={a.side} run={a.run} {'PASS' if ok else 'FAIL'} {n}")
+    print(f"side={a.side} run={a.run} artifact={a.log} {'PASS' if ok else 'FAIL'} {n}")
     fails += 0 if ok else 1
 sys.exit(1 if fails else 0)
