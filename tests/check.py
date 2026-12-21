@@ -370,9 +370,17 @@ if a.png:
             _w = int.from_bytes(_data[16:20], "big")
             _h = int.from_bytes(_data[20:24], "big")
             _dim_note = f" w={_w} h={_h}"
-            _claim = log_text
-            if a.win_evidence and pathlib.Path(a.win_evidence).exists():
-                _claim += pathlib.Path(a.win_evidence).read_text(errors="replace")
+            # The claim is what the pixel_check line says about the frame,
+            # not any w=/h= the log happens to print: a window rectangle
+            # printed into the same log is not a claim about this PNG
+            # (fixture: Window{... w=720 h=1280} FAILed a valid 8x8 frame).
+            _claim = ""
+            for _src in (log_text,
+                         pathlib.Path(a.win_evidence).read_text(errors="replace")
+                         if a.win_evidence and pathlib.Path(a.win_evidence).exists() else ""):
+                for _ln in _src.splitlines():
+                    if "pixel_check" in _ln:
+                        _claim += _ln + "\n"
             _cw = re.search(r"\bw=(\d+)", _claim)
             _ch = re.search(r"\bh=(\d+)", _claim)
             if _cw and _ch and (int(_cw.group(1)) != _w or int(_ch.group(1)) != _h):
