@@ -38,3 +38,7 @@ Reference environment for scoring: the arm64 runner. VM results are tagged as VM
 
 ## Not yet proven
 Realtime screen control by Moos himself; SwiftShader direct; 30Hz cap; dexopt verify; disk cache unsafe+io_uring; gic-version=3; virtio-tablet touch; hw_timeout_multiplier effect; stability (ANRs remain at startup).
+
+## Capture gate (four conditions, all required)
+1. Window has a surface. 2. Boot animation service stopped (service.bootanim.exit=1 flips at START of exit animation — not sufficient alone). 3. Component is not FallbackHome (exclude by name; a com.android.settings-owned window is not Settings). 4. Frame opened and judged. Capture wait runs past the guest END marker (PNG called missing at t=992 while screencap ran at 995).
+Stream markers: start and end markers, hard stop if stream ends after boot, proof placed after image boots. Zero HARNESS lines before flash boundary is expected (50707537548: 0 before byte 585910, 65 after). Forwarder must not print every line (printf/getprop occupied 2 of 4 vCPUs at watchdog): logd to guest file plus filtered console tail during boot. Loki push is opt-in and off unless explicitly enabled. adbd mechanism: erased userdata leaves persist.sys.usb.config=none and adb_enabled=0 so init never starts adbd; fix setprop service.adb.tcp.port 5555 then setprop ctl.start adbd.
