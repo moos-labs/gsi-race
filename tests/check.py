@@ -8,7 +8,7 @@ ap.add_argument("--side", required=True, choices=["moos", "ins"])
 ap.add_argument("--run", required=True)
 ap.add_argument("--race", default="RACE.md")
 ap.add_argument("--log", required=True)
-ap.add_argument("--frame-text", help="OCR/UI text extracted from frame; ANR dialog text fails")
+ap.add_argument("--frame-text", required=True, help="OCR/UI text extracted from frame; ANR dialog text fails")
 a = ap.parse_args()
 p = pathlib.Path(a.race)
 if not p.exists():
