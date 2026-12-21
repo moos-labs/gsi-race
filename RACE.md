@@ -50,3 +50,5 @@ Merge deadline: 5 minutes to accept or reject, with the reason written as a comm
 
 ## Not yet proven
 Realtime screen control by Moos himself; SwiftShader direct; 30Hz cap; dexopt verify; disk cache unsafe+io_uring; gic-version=3; virtio-tablet touch; hw_timeout_multiplier effect; stability (ANRs remain at startup); necessity of ro.vndk.version=34; disable com.android.phone as the ANR fix.
+
+Shared LLM-free test suite in this repo (tests/check.py): every proven setting and context instruction is checked at the quarter hours and from the start of every runner; discussing the suite is core to every quarter-hour discussion; one suite, each assistant runs it independently.
