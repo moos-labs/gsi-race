@@ -119,6 +119,7 @@ else:
 
 # ---- lane evidence: the serial log ----
 log_text = ""
+log_tail = ""
 if a.log:
     lp = pathlib.Path(a.log)
     if lp.exists():
@@ -139,7 +140,13 @@ if a.log:
             t = "".join(lines[1:])
         log_text = t
         tail, boots = last_boot(t)
-        bc = re.search(r"sys\.boot_completed=1", tail)
+        log_tail = tail
+        # "monitoring for sys.boot_completed=1" (keystore2, real line on
+        # lane 50869361444 18:44:35Z) announces waiting, not completion;
+        # it PASSed boot_completed on a lane that had not completed
+        # (proven fixture 21:00). Completion lines only.
+        bc = any("boot_completed=1" in ln and "monitoring for" not in ln
+                  for ln in tail.splitlines())
         if boots == 0:
             # Unscoped: a boot_completed with no boot marker cannot be told
             # apart from the base VM's. That is UNPROVEN, never a PASS.
@@ -312,14 +319,17 @@ else:
 # the log: a dialog activity FAILs by name, a launcher/settings activity
 # PASSes, and no focus evidence at all is a SKIP naming the missing
 # input, never a silent pass on a lane whose screen nobody read.
-focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_text)
+# Focus evidence is scoped to the last boot, like boot_completed: a
+# launcher focus left by the base VM PASSed the image (proven fixture
+# 21:00: Quickstep before the second Booting Linux, no focus after).
+focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_tail or log_text)
 if not focus_hits:
     # An ANR window line in logcat (Window{... Application Not Responding})
     # is not focus evidence - it does not say who holds the screen now, so
     # it must not FAIL by itself (proven on lane 50859595323's real line,
     # 20:45). But a bare no-evidence SKIP hides it: name it in the reason
     # so the missing input (the raw focus line) is the thing produced next.
-    if "Application Not Responding" in log_text:
+    if "Application Not Responding" in (log_tail or log_text):
         add_absent("focus-dialog", "reason=anr_window_in_log_but_no_focus_line produce_raw_mCurrentFocus_line")
     else:
         add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
