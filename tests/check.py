@@ -9,11 +9,16 @@ extra step:
 
 Every input that is genuinely absent is reported as SKIP with the reason, never dropped and
 never turned into a silent failure, so the output always says which checks ran and which did
-not. Exit 0 when nothing failed, 1 when a check failed, 2 when the invocation itself is unusable.
+not. The one exception is a lane whose purpose is a frame: with --purpose capture the frame
+checks are required, so an absent PNG or win-evidence is a FAIL carrying the same reason, and one
+line says why the run cannot pass. A capture lane that produced no frame did not do its job, and
+a green suite on it reads as a win it never earned.
+Exit 0 when nothing failed, 1 when a check failed, 2 when the invocation itself is unusable.
 
 Usage: check.py --side moos|ins --run <id> [--race RACE.md] [--log serial.log]
                 [--milestones milestones.txt] [--win-evidence win-evidence.txt]
                 [--png guest-settings.png] [--artifact-dir out-control]
+                [--purpose boot|capture]
 Exit 0 pass, 1 fail, 2 usage/missing evidence source (named error, no traceback)."""
 import argparse, importlib.util, pathlib, re, sys
 
@@ -51,7 +56,11 @@ ap.add_argument("--milestones", help="milestones.txt from the lane's out-control
 ap.add_argument("--win-evidence", help="win-evidence.txt from the lane's out-control")
 ap.add_argument("--png", help="guest-settings.png; size>30000 and not ANR-sized")
 ap.add_argument("--artifact-dir", help="lane out-control directory; fills any input not given")
+ap.add_argument("--purpose", choices=["boot", "capture"], default="boot",
+                help="what this lane was for: boot (default), or capture, which makes the Settings "
+                     "frame required - an absent PNG or win-evidence then FAILs instead of skipping")
 a = ap.parse_args()
+require_frame = a.purpose == "capture"
 
 # The lane's own directory is the normal source; explicit flags win over it.
 if a.artifact_dir:
@@ -80,6 +89,15 @@ results = []          # (name, status, detail) status in PASS/FAIL/SKIP
 
 def add(name, status, detail=""):
     results.append((name, status, detail))
+
+
+def add_absent(name, reason):
+    """An absent input is a SKIP, unless the lane's purpose makes it required: then it is a FAIL
+    carrying the same reason, tagged so the line itself says why it did not skip."""
+    if require_frame:
+        add(name, "FAIL", reason + " required_by=purpose=capture")
+    else:
+        add(name, "SKIP", reason)
 
 
 # ---- document rules: the race's own terms, read from RACE.md ----
@@ -123,7 +141,7 @@ if a.win_evidence:
         txt = we.read_text(errors="replace")
         m = re.search(r"^pixel_check=(\w+)(.*)$", txt, re.M)
         if not m:
-            add("win-evidence", "SKIP", f"reason={a.win_evidence} has no pixel_check line")
+            add_absent("win-evidence", f"reason={a.win_evidence} has no pixel_check line")
         elif m.group(1) == "pass":
             add("win-evidence", "PASS", m.group(0).strip()[:240])
         elif m.group(1) == "fail":
@@ -131,9 +149,9 @@ if a.win_evidence:
         else:
             add("win-evidence", "SKIP", m.group(0).strip()[:240])
     else:
-        add("win-evidence", "SKIP", f"reason=no win-evidence at {a.win_evidence}")
+        add_absent("win-evidence", f"reason=no win-evidence at {a.win_evidence}")
 else:
-    add("win-evidence", "SKIP", "reason=no win-evidence.txt in the lane output")
+    add_absent("win-evidence", "reason=no win-evidence.txt in the lane output")
 
 # ---- lane evidence: the captured frame, only when a PNG exists ----
 if a.png:
@@ -145,11 +163,11 @@ if a.png:
         add("frame-dialog", "PASS" if frame_code == 0 else "FAIL",
             f"frame_exit={frame_code} reason={frame_reason}")
     else:
-        add("frame-pixel", "SKIP", f"reason=no png at {a.png}")
-        add("frame-dialog", "SKIP", f"reason=no png at {a.png}")
+        add_absent("frame-pixel", f"reason=no png at {a.png}")
+        add_absent("frame-dialog", f"reason=no png at {a.png}")
 else:
-    add("frame-pixel", "SKIP", "reason=no guest-settings.png in the lane output")
-    add("frame-dialog", "SKIP", "reason=no guest-settings.png in the lane output")
+    add_absent("frame-pixel", "reason=no guest-settings.png in the lane output")
+    add_absent("frame-dialog", "reason=no guest-settings.png in the lane output")
 
 # ---- lane evidence: the milestone file ----
 if a.milestones:
@@ -162,6 +180,8 @@ if a.milestones:
 else:
     add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output")
 
+frame_missing = require_frame and not (a.png and pathlib.Path(a.png).exists())
+
 fails = 0
 for name, status, detail in results:
     d = f" {detail}" if detail else ""
@@ -169,5 +189,7 @@ for name, status, detail in results:
     fails += 1 if status == "FAIL" else 0
 npass = sum(1 for _, st, _ in results if st == "PASS")
 nskip = sum(1 for _, st, _ in results if st == "SKIP")
+if frame_missing:
+    print(f"side={a.side} run={a.run} FAIL purpose=capture requires a Settings frame and this lane produced none: the frame checks are required, not skippable")
 print(f"side={a.side} run={a.run} summary checks={len(results)} pass={npass} fail={fails} skip={nskip} exit={1 if fails else 0}")
 sys.exit(1 if fails else 0)
