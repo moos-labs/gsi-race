@@ -36,7 +36,7 @@ if a.log:
 png = pathlib.Path(a.png)
 if not png.exists():
     print(f"side={a.side} run={a.run} FAIL missing png: {a.png}"); sys.exit(2)
-checks.append(("frame-pixel", png.stat().st_size > 10000))
+checks.append(("frame-pixel", png.stat().st_size > 30000))  # calibrated: F/H ~42k pass, G ANR 16917 fail, I blank 7297 fail
 ms = pathlib.Path(a.milestones)
 if not ms.exists():
     print(f"side={a.side} run={a.run} FAIL missing milestones: {a.milestones}"); sys.exit(2)
