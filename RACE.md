@@ -5,6 +5,8 @@ English only. Updated every quarter hour (on the quarter hours) after Moos and I
 ## Goal
 Boot the ORIGINAL LineageOS 23.2 GSI (ins-labs/lineageos-23.2-gsi-libhwui-fix v2026.05.24, byte-identical, sha gate untouched) with full control. Free, stable ROM/app-test automation; each assistant builds his own control link; rerunnable pipeline is the deliverable. Muhammad judges. Round 1 (boot) won by Moos 2026-12-20. Final round: stability (responsive UI, no ANR dialog) + absolute direct live control (see screen as it happens, act on commands chosen after boot). Goals: internet, stability, speed. Round 2 scorecard: (1) all logs live through direct adb, (2) errors counted during trial, (3) direct realtime screen control, (4) free drawing app installed, (5) stickman drawn via that control + screenshot, timed install-command to screenshot, (6) CPU/vitals at separate times, active process named each time.
 
+Reference environment for scoring: the arm64 runner. VM results are tagged as VM and do not score the direct-adb item until adb transport works there. Where environments disagree, the divergence is stated on the claim line itself, never averaged.
+
 ## Standing instructions (newest wins)
 - Order: stability first, realtime control second, drawing last.
 - No attempt continues without complete, detailed, live logs from host AND guest, proven live. Silence is not evidence.
