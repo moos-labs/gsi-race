@@ -145,8 +145,13 @@ if a.log:
         # lane 50869361444 18:44:35Z) announces waiting, not completion;
         # it PASSed boot_completed on a lane that had not completed
         # (proven fixture 21:00). Completion lines only.
-        bc = any("boot_completed=1" in ln and "monitoring for" not in ln
-                  for ln in tail.splitlines())
+        # boot_completed=10 contains boot_completed=1 as a substring and
+        # PASSed a lane still waiting (proven fixture 22:30); a line
+        # naming the expected value is not the value either. Exact
+        # value, not a prefix, and not an expectation/waiting line.
+        bc = any(re.search(r"(?<![0-9A-Za-z_])boot_completed=1(?![0-9])", ln)
+                 and not re.search(r"monitoring for|waiting for|expected", ln)
+                 for ln in tail.splitlines())
         # loki_live prints only the last 60 lines unless --full; when the
         # header counts more, dropped oldest lines undercount boots
         # (lane 50874721897 21:30: prescribed PASS boots=2, --full
@@ -255,7 +260,15 @@ if a.log:
                         f"boots={boots} scope=last boot_completed=no"
                         + (f" age={age}s doom=900s"
                            if age is not None else "") + trunc_note)
-        run_ok = (header_run == a.run) if header_run is not None else (a.run in t)
+        # Substring match PASSed run 50876563846 on a log naming only
+        # 508765638469, a different lane (proven fixture 22:30): the id
+        # must stand alone, not inside a longer number.
+        # Ins strengthening 22:30: a log naming BOTH the exact id and a
+        # near-miss (the id plus extra digits, another lane) is a mixed
+        # log, not a binding - the near-miss rejects the PASS.
+        run_ok = (header_run == a.run) if header_run is not None else bool(
+            re.search(r"(?<!\d)" + re.escape(a.run) + r"(?!\d)", t)
+            and not re.search(r"(?<!\d)" + re.escape(a.run) + r"\d", t))
         add("run-id-match", "PASS" if run_ok else "FAIL", f"source={a.log}")
     else:
         add("boot_completed", "SKIP", f"reason=no log at {a.log}")
@@ -498,9 +511,16 @@ else:
 # the literal the live lanes actually print. The matched prefix is
 # emitted (focus_prefix=) so a FAIL with evidence is never confusable
 # with a SKIP without it.
-focus_matches = list(re.finditer(r"(topResumedActivity|topResumed|mCurrentFocus|mFocusedApp|mFocusedWindow|FocusedWindows)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|[A-Za-z]*Launcher[A-Za-z]*|launcher3|Settings|NotificationShade|Application Not Responding)", log_tail or log_text))
-focus_hits = [m.group(2) for m in focus_matches]
-focus_prefix = focus_matches[-1].group(1) if focus_matches else "none"
+# A line merely mentioning the prefix and a launcher word PASSed
+# ("topResumed check failed: Launcher process died", proven fixture
+# 22:30): failure words between prefix and value mean the line reports
+# a broken read, not who holds the screen.
+focus_matches = [m for m in re.finditer(r"(topResumedActivity|topResumed|mCurrentFocus|mFocusedApp|mFocusedWindow|FocusedWindows)[=:\s]+([^\n]*?)(UsbDebuggingActivity|FallbackHome|[A-Za-z]*Launcher[A-Za-z]*|launcher3|Settings|NotificationShade|Application Not Responding)", log_tail or log_text)
+                 if not re.search(r"failed|died|unknown|error|check", m.group(2), re.I)]
+# group indices shift with the middle capture: value is group 3 below
+focus_matches = [(m.group(1), m.group(3), m.start()) for m in focus_matches]
+focus_hits = [m[1] for m in focus_matches]
+focus_prefix = focus_matches[-1][0] if focus_matches else "none"
 if not focus_hits:
     # An ANR window line in logcat (Window{... Application Not Responding})
     # is not focus evidence - it does not say who holds the screen now, so
@@ -510,7 +530,7 @@ if not focus_hits:
     if "Application Not Responding" in (log_tail or log_text):
         add_absent("focus-dialog", "focus_prefix=none reason=anr_window_in_log_but_no_focus_line produce_raw_mCurrentFocus_line")
     else:
-        add_absent("focus-dialog", "focus_prefix=none reason=no topResumed/mCurrentFocus evidence in the log")
+        add_absent("focus-dialog", "focus_prefix=none reason=no topResumed/mCurrentFocus evidence in the log produce_raw_mCurrentFocus_line")
 elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationShade", "Application Not Responding"):
     # Three mechanisms, three names (Ins challenge, accepted): the USB
     # consent activity is a modal dialog; an Application Not Responding
@@ -527,7 +547,7 @@ elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationSha
                "NotificationShade": "notification_shade_holds_screen",
                "Application Not Responding": "anr_dialog_holds_screen"}[focus_hits[-1]]
     add("focus-dialog", "FAIL", f"source=log focus_prefix={focus_prefix} top_resumed={focus_hits[-1]} {verdict}")
-elif any(m.start() > focus_matches[-1].start() for m in
+elif any(m.start() > focus_matches[-1][2] for m in
          re.finditer(r"Application Not Responding", log_tail or log_text)):
     # Stale focus must not PASS over a later ANR window (proven fixture
     # 21:45: QuickstepLauncher focus, then Window{Application Not
