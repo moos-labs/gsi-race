@@ -13,7 +13,7 @@ not. The one exception is a lane whose purpose is a frame: with --purpose captur
 checks are required, so an absent PNG or win-evidence is a FAIL carrying the same reason, and one
 line says why the run cannot pass. A capture lane that produced no frame did not do its job, and
 a green suite on it reads as a win it never earned.
-Exit 0 when nothing failed, 1 when a check failed, 2 when the invocation itself is unusable.
+Exit 0 only when every check passed: a SKIP is a defect (missing evidence), so any FAIL or SKIP exits 1; 2 when the invocation itself is unusable. A green exit with skipped checks is a fake result.
 
 Usage: check.py --side moos|ins --run <id> [--race RACE.md] [--log serial.log]
                 [--milestones milestones.txt] [--win-evidence win-evidence.txt]
@@ -191,5 +191,6 @@ npass = sum(1 for _, st, _ in results if st == "PASS")
 nskip = sum(1 for _, st, _ in results if st == "SKIP")
 if frame_missing:
     print(f"side={a.side} run={a.run} FAIL purpose=capture requires a Settings frame and this lane produced none: the frame checks are required, not skippable")
-print(f"side={a.side} run={a.run} summary checks={len(results)} pass={npass} fail={fails} skip={nskip} exit={1 if fails else 0}")
-sys.exit(1 if fails else 0)
+bad = fails + nskip
+print(f"side={a.side} run={a.run} summary checks={len(results)} pass={npass} fail={fails} skip={nskip} exit={1 if bad else 0}")
+sys.exit(1 if bad else 0)
