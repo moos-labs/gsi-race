@@ -179,7 +179,16 @@ if a.win_evidence:
         if not m:
             add_absent("win-evidence", f"reason={a.win_evidence} has no pixel_check line")
         elif m.group(1) == "pass":
-            add("win-evidence", "PASS", m.group(0).strip()[:240])
+            # Same rule as the log route: a printed pass is the emitter
+            # grading its own work. The file route accepted a bare
+            # pixel_check=pass with no inputs (proven 19:45), so it was
+            # weaker than the log route for the same claim. Require the
+            # frame bytes and hash somewhere in the file so a reader can
+            # check the claim; without them it is UNPROVEN, not PASS.
+            if re.search(r"bytes=\d+", txt) and re.search(r"(?:sha256|hash)=[0-9a-f]{16,}", txt):
+                add("win-evidence", "PASS", m.group(0).strip()[:240])
+            else:
+                add_absent("win-evidence", "reason=pixel_check=pass asserted without bytes/hash inputs in win-evidence file")
         elif m.group(1) == "fail":
             add("win-evidence", "FAIL", m.group(0).strip()[:240])
         else:
@@ -243,6 +252,28 @@ elif log_text and "stream-gate" in log_text:
     add("stream-milestones", "PASS" if ok else "FAIL", "source=log")
 else:
     add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output and no stream-gate line in the log")
+
+# ---- lane evidence: who holds the screen ----
+# Agreed 19:30: a USB-debugging consent dialog holding top-resumed is a
+# modal eating input, same class as FallbackHome holding focus, and the
+# suite was blind to both. Read the last top-resumed/focus evidence in
+# the log: a dialog activity FAILs by name, a launcher/settings activity
+# PASSes, and no focus evidence at all is a SKIP naming the missing
+# input, never a silent pass on a lane whose screen nobody read.
+focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade)", log_text)
+if not focus_hits:
+    add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
+elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome"):
+    # Two mechanisms, two names (Ins challenge, accepted): the USB
+    # consent activity is a modal dialog; FallbackHome is the
+    # placeholder home holding focus because nothing better launched.
+    # One shared label would send the next reader hunting a dialog
+    # that was never there.
+    verdict = ("modal_dialog_holds_screen" if focus_hits[-1] == "UsbDebuggingActivity"
+               else "placeholder_home_holds_screen")
+    add("focus-dialog", "FAIL", f"source=log top_resumed={focus_hits[-1]} {verdict}")
+else:
+    add("focus-dialog", "PASS", f"source=log top_resumed={focus_hits[-1]}")
 
 frame_missing = require_frame and not (a.png and pathlib.Path(a.png).exists())
 
