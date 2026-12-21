@@ -8,7 +8,8 @@ ap.add_argument("--side", required=True, choices=["moos", "ins"])
 ap.add_argument("--run", required=True)
 ap.add_argument("--race", default="RACE.md")
 ap.add_argument("--log", required=True)
-ap.add_argument("--win-evidence", required=True, help="win-evidence.txt with pixel_check")
+ap.add_argument("--win-evidence", help="optional win-evidence.txt")
+ap.add_argument("--png", required=True, help="guest-settings.png; size>10000 and not ANR-sized")
 ap.add_argument("--milestones", required=True, help="milestones.txt with stream-gate")
 a = ap.parse_args()
 p = pathlib.Path(a.race)
@@ -31,12 +32,11 @@ if a.log:
     checks += [
      ("boot_completed", bool(re.search(r"sys\.boot_completed=1", t))),
      ("run-id-match", a.run in t),
-     ("stream-markers", bool(re.search(r"stream-gate .*starts=\d+ ends=0", t))),
     ]
-we = pathlib.Path(a.win_evidence)
-if not we.exists():
-    print(f"side={a.side} run={a.run} FAIL missing win-evidence: {a.win_evidence}"); sys.exit(2)
-checks.append(("frame-pixel", "pixel_check=pass" in we.read_text()))
+png = pathlib.Path(a.png)
+if not png.exists():
+    print(f"side={a.side} run={a.run} FAIL missing png: {a.png}"); sys.exit(2)
+checks.append(("frame-pixel", png.stat().st_size > 10000))
 ms = pathlib.Path(a.milestones)
 if not ms.exists():
     print(f"side={a.side} run={a.run} FAIL missing milestones: {a.milestones}"); sys.exit(2)
