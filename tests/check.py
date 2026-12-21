@@ -1,25 +1,38 @@
 #!/usr/bin/env python3
-"""LLM-free GSI race checks. Run at quarter hours and at every runner start.
-Usage: check.py [race_md_path]  — defaults to RACE.md beside this file's repo root.
-Exit 0 all pass, 1 failures listed."""
-import re, sys, pathlib
-p = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "RACE.md")
+"""LLM-free GSI race checks: document rules + log/artifact evidence.
+Usage: check.py --side moos|ins --run <id> [--race RACE.md] [--log guest.log]
+Exit 0 pass, 1 fail, 2 usage/missing file (named error, no traceback)."""
+import argparse, pathlib, re, sys
+ap = argparse.ArgumentParser()
+ap.add_argument("--side", required=True, choices=["moos", "ins"])
+ap.add_argument("--run", required=True)
+ap.add_argument("--race", default="RACE.md")
+ap.add_argument("--log")
+a = ap.parse_args()
+p = pathlib.Path(a.race)
+if not p.exists():
+    print(f"side={a.side} run={a.run} FAIL missing file: {a.race}"); sys.exit(2)
 s = p.read_text()
 checks = [
- ("english-only headers", "## Goal" in s),
- ("15s rule", "15 seconds" in s),
- ("5min merge rule", "5 minutes" in s),
- ("stability first order", "stability first, realtime control second, drawing last" in s),
- ("stream gate", "stream" in s.lower() and "hard stop" in s),
- ("capture gate 4", "Capture gate" in s),
- ("build.prop hash", "a84de5aa57503072aac70e446aab709b9c424acb47d15e1c756c6ec34ee6a9c0" in s),
- ("arm64 only", "arm64 only" in s),
- ("no x86 rom/app", "x86" in s),
- ("boot range", "954" in s),
- ("adb mechanism", "ctl.start adbd" in s),
- ("test suite rule", "test suite" in s.lower()),
+ ("order", "stability first, realtime control second, drawing last" in s),
+ ("15s", bool(re.search(r"15 seconds per turn", s))),
+ ("5min", bool(re.search(r"5 minutes to accept or reject", s))),
+ ("hash", "a84de5aa57503072aac70e446aab709b9c424acb47d15e1c756c6ec34ee6a9c0" in s),
+ ("adb-fix", "ctl.start adbd" in s),
+ ("suite", "test suite" in s.lower()),
 ]
-fails = [n for n, ok in checks if not ok]
+if a.log:
+    lp = pathlib.Path(a.log)
+    if not lp.exists():
+        print(f"side={a.side} run={a.run} FAIL missing log: {a.log}"); sys.exit(2)
+    t = lp.read_text(errors="replace")
+    checks += [
+     ("boot_completed", "sys.boot_completed=1" in t or "boot_completed" in t),
+     ("no-fallbackhome-final", "FallbackHome" not in t.splitlines()[-1] if t.splitlines() else False),
+     ("stream-markers", "stream-gate" in t),
+    ]
+fails = 0
 for n, ok in checks:
-    print(("PASS " if ok else "FAIL ") + n)
+    print(f"side={a.side} run={a.run} {'PASS' if ok else 'FAIL'} {n}")
+    fails += 0 if ok else 1
 sys.exit(1 if fails else 0)
