@@ -118,6 +118,7 @@ else:
         add(name, "SKIP", f"reason=no {a.race} at {a.race}")
 
 # ---- lane evidence: the serial log ----
+log_text = ""
 if a.log:
     lp = pathlib.Path(a.log)
     if lp.exists():
@@ -131,6 +132,7 @@ if a.log:
             m = re.search(r'run_id="([^"]+)"', lines[0])
             header_run = m.group(1) if m else ""
             t = "".join(lines[1:])
+        log_text = t
         tail, boots = last_boot(t)
         bc = re.search(r"sys\.boot_completed=1", tail)
         if boots == 0:
@@ -167,6 +169,28 @@ if a.win_evidence:
             add("win-evidence", "SKIP", m.group(0).strip()[:240])
     else:
         add_absent("win-evidence", f"reason=no win-evidence at {a.win_evidence}")
+elif log_text:
+    # A lane that prints its win evidence into the serial/Loki log has produced
+    # the evidence; reading only the file made that evidence invisible and the
+    # check SKIP forever. The last printed verdict is the lane's final word:
+    # pass PASSes, fail FAILs, anything else stays UNPROVEN. The loki_live
+    # header is already stripped, so a query naming pixel_check cannot match.
+    hits = re.findall(r"pixel_check=(\w+)([^\n]*)", log_text)
+    if not hits:
+        add_absent("win-evidence", "reason=no win-evidence.txt in the lane output and no pixel_check line in the log")
+    elif hits[-1][0] == "pass":
+        # A printed pass is the emitter grading its own work; it counts only
+        # when the same line carries its inputs (frame bytes and hash) so a
+        # reader can check the claim. Without them it is UNPROVEN, not PASS.
+        rest = hits[-1][1]
+        if re.search(r"bytes=\d+", rest) and re.search(r"(?:sha256|hash)=[0-9a-f]{16,}", rest):
+            add("win-evidence", "PASS", f"source=log pixel_check=pass {rest.strip()[:200]}")
+        else:
+            add("win-evidence", "SKIP", "source=log pixel_check=pass reason=pass asserted without bytes/hash inputs on the line")
+    elif hits[-1][0] == "fail":
+        add("win-evidence", "FAIL", "source=log pixel_check=fail")
+    else:
+        add("win-evidence", "SKIP", f"source=log pixel_check={hits[-1][0]}")
 else:
     add_absent("win-evidence", "reason=no win-evidence.txt in the lane output")
 
@@ -194,8 +218,14 @@ if a.milestones:
             f"source={a.milestones}")
     else:
         add("stream-milestones", "SKIP", f"reason=no milestones at {a.milestones}")
+elif log_text and "stream-gate" in log_text:
+    # Same route as win-evidence: a stream-gate line printed into the log is
+    # produced evidence. starts=N ends=0 PASSes; a gate line that does not
+    # close cleanly is a FAIL, not a SKIP.
+    ok = re.search(r"stream-gate .*starts=\d+ ends=0", log_text)
+    add("stream-milestones", "PASS" if ok else "FAIL", "source=log")
 else:
-    add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output")
+    add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output and no stream-gate line in the log")
 
 frame_missing = require_frame and not (a.png and pathlib.Path(a.png).exists())
 
