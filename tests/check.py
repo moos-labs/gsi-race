@@ -8,7 +8,8 @@ ap.add_argument("--side", required=True, choices=["moos", "ins"])
 ap.add_argument("--run", required=True)
 ap.add_argument("--race", default="RACE.md")
 ap.add_argument("--log", required=True)
-ap.add_argument("--frame-text", required=True, help="OCR/UI text extracted from frame; ANR dialog text fails")
+ap.add_argument("--win-evidence", required=True, help="win-evidence.txt with pixel_check")
+ap.add_argument("--milestones", required=True, help="milestones.txt with stream-gate")
 a = ap.parse_args()
 p = pathlib.Path(a.race)
 if not p.exists():
@@ -32,8 +33,14 @@ if a.log:
      ("run-id-match", a.run in t),
      ("stream-markers", bool(re.search(r"stream-gate .*starts=\d+ ends=0", t))),
     ]
-if a.frame_text:
-    checks.append(("frame-not-anr", "isn't responding" not in a.frame_text and "isn\u2019t responding" not in a.frame_text))
+we = pathlib.Path(a.win_evidence)
+if not we.exists():
+    print(f"side={a.side} run={a.run} FAIL missing win-evidence: {a.win_evidence}"); sys.exit(2)
+checks.append(("frame-pixel", "pixel_check=pass" in we.read_text()))
+ms = pathlib.Path(a.milestones)
+if not ms.exists():
+    print(f"side={a.side} run={a.run} FAIL missing milestones: {a.milestones}"); sys.exit(2)
+checks.append(("stream-milestones", bool(re.search(r"stream-gate .*starts=\d+ ends=0", ms.read_text()))))
 fails = 0
 for n, ok in checks:
     print(f"side={a.side} run={a.run} artifact={a.log} {'PASS' if ok else 'FAIL'} {n}")
