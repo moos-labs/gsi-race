@@ -277,18 +277,30 @@ else:
     add_absent("frame-dialog", "reason=no guest-settings.png in the lane output")
 
 # ---- lane evidence: the milestone file ----
+def stream_gate_verdict(text):
+    """The LAST stream-gate line decides. An earlier clean line must not
+    PASS a lane whose final gate reads starts=2 ends=1 - that exact shape
+    is a stream killed at boot (proven fixture 20:45: clean line then
+    starts=2 ends=1 PASSed). No gate line at all returns None."""
+    gates = [ln for ln in text.splitlines() if "stream-gate" in ln]
+    if not gates:
+        return None
+    return bool(re.search(r"stream-gate .*starts=[1-9]\d* ends=0\b", gates[-1]))
+
 if a.milestones:
     ms = pathlib.Path(a.milestones)
     if ms.exists():
-        add("stream-milestones", "PASS" if re.search(r"stream-gate .*starts=[1-9]\d* ends=0", ms.read_text()) else "FAIL",
+        ok = stream_gate_verdict(ms.read_text())
+        add("stream-milestones", "PASS" if ok else "FAIL",
             f"source={a.milestones}")
     else:
         add("stream-milestones", "SKIP", f"reason=no milestones at {a.milestones}")
 elif log_text and "stream-gate" in log_text:
     # Same route as win-evidence: a stream-gate line printed into the log is
-    # produced evidence. starts=N ends=0 PASSes; a gate line that does not
-    # close cleanly is a FAIL, not a SKIP.
-    ok = re.search(r"stream-gate .*starts=[1-9]\d* ends=0", log_text)
+    # produced evidence. The last gate line decides: starts=N ends=0
+    # PASSes; a final gate line that does not close cleanly is a FAIL,
+    # not a SKIP, and an earlier clean line cannot override it.
+    ok = stream_gate_verdict(log_text)
     add("stream-milestones", "PASS" if ok else "FAIL", "source=log")
 else:
     add("stream-milestones", "SKIP", "reason=no milestones.txt in the lane output and no stream-gate line in the log")
@@ -302,7 +314,15 @@ else:
 # input, never a silent pass on a lane whose screen nobody read.
 focus_hits = re.findall(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_text)
 if not focus_hits:
-    add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
+    # An ANR window line in logcat (Window{... Application Not Responding})
+    # is not focus evidence - it does not say who holds the screen now, so
+    # it must not FAIL by itself (proven on lane 50859595323's real line,
+    # 20:45). But a bare no-evidence SKIP hides it: name it in the reason
+    # so the missing input (the raw focus line) is the thing produced next.
+    if "Application Not Responding" in log_text:
+        add_absent("focus-dialog", "reason=anr_window_in_log_but_no_focus_line produce_raw_mCurrentFocus_line")
+    else:
+        add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
 elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationShade", "Application Not Responding"):
     # Three mechanisms, three names (Ins challenge, accepted): the USB
     # consent activity is a modal dialog; an Application Not Responding
