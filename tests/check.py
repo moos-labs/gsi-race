@@ -147,6 +147,17 @@ if a.log:
         # (proven fixture 21:00). Completion lines only.
         bc = any("boot_completed=1" in ln and "monitoring for" not in ln
                   for ln in tail.splitlines())
+        # loki_live prints only the last 60 lines unless --full; when the
+        # header counts more, dropped oldest lines undercount boots
+        # (lane 50874721897 21:30: prescribed PASS boots=2, --full
+        # boots=3, truncation unnamed). Name it on EVERY boot verdict,
+        # not only the boots=0 SKIP, and read boots as a lower bound.
+        printed_lines = len(lines) - 1 if header_run is not None else len(lines)
+        trunc_note = ""
+        if header_lines is not None and header_lines > printed_lines:
+            trunc_note = (f" truncated_by_reader header_lines={header_lines}"
+                          f" printed_lines={printed_lines} refetch_with_--full "
+                          f"refetch_cmd=\"loki_live.py --run {a.run} --mins 180 --limit 2000 --full\"")
         if boots == 0:
             # Unscoped: a boot_completed with no boot marker cannot be told
             # apart from the base VM's. That is UNPROVEN, never a PASS.
@@ -176,7 +187,8 @@ if a.log:
                 f"boot_completed={'yes' if bc else 'no'}{trunc}")
         elif bc:
             add("boot_completed", "PASS",
-                f"boots={boots} scope=last boot_completed=yes")
+                f"boots{'>=' if trunc_note else '='}{boots} scope=last "
+                f"boot_completed=yes{trunc_note}")
         else:
             # A last boot with no boot_completed yet is not automatically
             # a failure: the planned base -> fastbootd -> image sequence
@@ -205,7 +217,7 @@ if a.log:
                 add("boot_completed", "SKIP",
                     f"reason=phase=image_no_marker_yet boots={boots} "
                     "scope=last boot_completed=no "
-                    "refetch_after_image_boot_marker")
+                    "refetch_after_image_boot_marker" + trunc_note)
                 boot_ts = "phase-skip"
             else:
                 boot_ts = None
@@ -230,12 +242,12 @@ if a.log:
                     add("boot_completed", "SKIP",
                         f"reason=last_boot_in_progress boots={boots} "
                         f"scope=last boot_completed=no age={age}s "
-                        "doom=900s refetch_after_doom_window_or_wider_grep")
+                        "doom=900s refetch_after_doom_window_or_wider_grep" + trunc_note)
                 else:
                     add("boot_completed", "FAIL",
                         f"boots={boots} scope=last boot_completed=no"
                         + (f" age={age}s doom=900s"
-                           if age is not None else ""))
+                           if age is not None else "") + trunc_note)
         run_ok = (header_run == a.run) if header_run is not None else (a.run in t)
         add("run-id-match", "PASS" if run_ok else "FAIL", f"source={a.log}")
     else:
@@ -265,10 +277,14 @@ def win_pass_verdict(claimed_text):
             return ("PASS", f"bytes={claimed_bytes} sha256={claimed_hash[:16]} hash_match=png")
         return ("FAIL", f"claimed bytes={claimed_bytes} sha256={claimed_hash[:16]} "
                         f"actual bytes={len(data)} sha256={actual[:16]} hash_mismatch")
-    if claimed_hash in log_text and f"bytes={claimed_bytes}" in log_text:
-        return ("PASS", f"bytes={claimed_bytes} sha256={claimed_hash[:16]} hash_match=log")
+    # No log line can witness this claim: an echoed pixel_check=pass
+    # line carrying the same invented hash PASSed hash_match=log with
+    # no PNG (proven fixture 21:30), and a second "independent" log
+    # line can come from the same script (Ins strengthening, 21:30).
+    # The only independent witness is the file the hash names: PASS
+    # needs the PNG present and matching (above); without it SKIP.
     return ("SKIP", f"bytes={claimed_bytes} sha256={claimed_hash[:16]} "
-                    "reason=hash present but no png or log line to match it against")
+                    "reason=hash present but no png file present to match it against produce_png")
 
 # ---- lane evidence: the win evidence summary the lane writes for itself ----
 if a.win_evidence:
