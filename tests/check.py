@@ -386,8 +386,14 @@ if a.png:
             if _cw and _ch and (int(_cw.group(1)) != _w or int(_ch.group(1)) != _h):
                 _dim_ok = False
                 _dim_note += f" claimed_w={_cw.group(1)} claimed_h={_ch.group(1)} reason=ihdr_dimension_mismatch"
-        add("frame-pixel", "PASS" if (_is_png and _dim_ok and png.stat().st_size > 30000) else "FAIL",
-            f"bytes={png.stat().st_size}" + _dim_note + ("" if _is_png else " reason=not_a_png"))
+        # Magic+IHDR alone PASSed a truncated PNG (22:15 fixture: header
+        # plus 40000B junk, no IDAT/IEND). Ins strengthening: IEND must
+        # be the exact last 12 bytes (00000000 49454e44 ae426082) with
+        # nothing after it - an appended copied tail is the same trick
+        # one level up.
+        _complete = b"IDAT" in _data and _data[-12:] == b"\x00\x00\x00\x00IEND\xaeB`\x82"
+        add("frame-pixel", "PASS" if (_is_png and _complete and _dim_ok and png.stat().st_size > 30000) else "FAIL",
+            f"bytes={png.stat().st_size}" + _dim_note + ("" if _is_png else " reason=not_a_png") + ("" if _complete else " reason=truncated_png_no_idat_or_iend"))
         frame_code, frame_reason, _frame_lines = load_frame_check().verdict(png)
         add("frame-dialog", "PASS" if frame_code == 0 else "FAIL",
             f"frame_exit={frame_code} reason={frame_reason}")
@@ -483,8 +489,18 @@ else:
 # Focus evidence is scoped to the last boot, like boot_completed: a
 # launcher focus left by the base VM PASSed the image (proven fixture
 # 21:00: Quickstep before the second Booting Linux, no focus after).
-focus_matches = list(re.finditer(r"(?:topResumedActivity|topResumed|mCurrentFocus|mFocusedApp)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|QuickstepLauncher|Settings|NotificationShade|Application Not Responding)", log_tail or log_text))
-focus_hits = [m.group(1) for m in focus_matches]
+# launcher3 is the actual topResumed value on live lanes (seq205: 3 of 5)
+# and FocusedWindows/mFocusedWindow is where seq205 proved the ANR dialog
+# focused on all 5 - both shapes SKIPped as no-evidence before 22:15
+# (proven fixtures), so the suite was blind to its own best evidence.
+# Ins strengthening: home surfaces match by pattern (*Launcher*), not a
+# hardcoded name list that the next rename breaks; launcher3 stays as
+# the literal the live lanes actually print. The matched prefix is
+# emitted (focus_prefix=) so a FAIL with evidence is never confusable
+# with a SKIP without it.
+focus_matches = list(re.finditer(r"(topResumedActivity|topResumed|mCurrentFocus|mFocusedApp|mFocusedWindow|FocusedWindows)[=:\s]+[^\n]*?(UsbDebuggingActivity|FallbackHome|[A-Za-z]*Launcher[A-Za-z]*|launcher3|Settings|NotificationShade|Application Not Responding)", log_tail or log_text))
+focus_hits = [m.group(2) for m in focus_matches]
+focus_prefix = focus_matches[-1].group(1) if focus_matches else "none"
 if not focus_hits:
     # An ANR window line in logcat (Window{... Application Not Responding})
     # is not focus evidence - it does not say who holds the screen now, so
@@ -492,9 +508,9 @@ if not focus_hits:
     # 20:45). But a bare no-evidence SKIP hides it: name it in the reason
     # so the missing input (the raw focus line) is the thing produced next.
     if "Application Not Responding" in (log_tail or log_text):
-        add_absent("focus-dialog", "reason=anr_window_in_log_but_no_focus_line produce_raw_mCurrentFocus_line")
+        add_absent("focus-dialog", "focus_prefix=none reason=anr_window_in_log_but_no_focus_line produce_raw_mCurrentFocus_line")
     else:
-        add_absent("focus-dialog", "reason=no topResumed/mCurrentFocus evidence in the log")
+        add_absent("focus-dialog", "focus_prefix=none reason=no topResumed/mCurrentFocus evidence in the log")
 elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationShade", "Application Not Responding"):
     # Three mechanisms, three names (Ins challenge, accepted): the USB
     # consent activity is a modal dialog; an Application Not Responding
@@ -510,7 +526,7 @@ elif focus_hits[-1] in ("UsbDebuggingActivity", "FallbackHome", "NotificationSha
                "FallbackHome": "placeholder_home_holds_screen",
                "NotificationShade": "notification_shade_holds_screen",
                "Application Not Responding": "anr_dialog_holds_screen"}[focus_hits[-1]]
-    add("focus-dialog", "FAIL", f"source=log top_resumed={focus_hits[-1]} {verdict}")
+    add("focus-dialog", "FAIL", f"source=log focus_prefix={focus_prefix} top_resumed={focus_hits[-1]} {verdict}")
 elif any(m.start() > focus_matches[-1].start() for m in
          re.finditer(r"Application Not Responding", log_tail or log_text)):
     # Stale focus must not PASS over a later ANR window (proven fixture
@@ -522,7 +538,7 @@ elif any(m.start() > focus_matches[-1].start() for m in
     add_absent("focus-dialog", f"source=log top_resumed={focus_hits[-1]} "
                "reason=anr_window_after_last_focus produce_raw_mCurrentFocus_line")
 else:
-    add("focus-dialog", "PASS", f"source=log top_resumed={focus_hits[-1]}")
+    add("focus-dialog", "PASS", f"source=log focus_prefix={focus_prefix} top_resumed={focus_hits[-1]}")
 
 frame_missing = require_frame and not (a.png and pathlib.Path(a.png).exists())
 
