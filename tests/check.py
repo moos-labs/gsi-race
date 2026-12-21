@@ -8,6 +8,7 @@ ap.add_argument("--side", required=True, choices=["moos", "ins"])
 ap.add_argument("--run", required=True)
 ap.add_argument("--race", default="RACE.md")
 ap.add_argument("--log")
+ap.add_argument("--frame-text", help="OCR/UI text extracted from frame; ANR dialog text fails")
 a = ap.parse_args()
 p = pathlib.Path(a.race)
 if not p.exists():
@@ -31,6 +32,8 @@ if a.log:
      ("no-fallbackhome-final", "FallbackHome" not in t.splitlines()[-1] if t.splitlines() else False),
      ("stream-markers", "stream-gate" in t),
     ]
+if a.frame_text:
+    checks.append(("frame-not-anr", "isn't responding" not in a.frame_text and "isn\u2019t responding" not in a.frame_text))
 fails = 0
 for n, ok in checks:
     print(f"side={a.side} run={a.run} {'PASS' if ok else 'FAIL'} {n}")
