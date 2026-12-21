@@ -18,6 +18,8 @@ a card edge in a dark theme is a step of ten levels, not of twenty. The step tha
 max(MIN_STEP, (p95 - p5) // STEP_DIV), and both it and the luminance percentiles are printed.
 
 Exit 0 clean page, 1 page under a dialog, 2 no page, 3 invalid file.
+
+What it cannot detect: It detects the shape, not the identity: a card that is not centred and inset (a bottom sheet, a toast, a status-bar alert, a notification shade) is never flagged, and a centred card is flagged whether or not it is an ANR, so the output must be read as "a card sits on a drawn page", never as "the ANR is the cause".
 """
 import sys
 import zlib
@@ -31,6 +33,7 @@ MAX_WIDTH = 0.70
 CENTRE_TOL = 0.12
 MIN_DELTA = 5       # card must be at least this much brighter than the band beside it
 SURROUND = 40
+CANNOT_DETECT = ('It detects the shape, not the identity: a card that is not centred and inset (a bottom sheet, a toast, a status-bar alert, a notification shade) is never flagged, and a centred card is flagged whether or not it is an ANR, so the output must be read as "a card sits on a drawn page", never as "the ANR is the cause".')
 
 
 def decode_png(path):
@@ -187,36 +190,49 @@ def find_dialog(w, h, px, step):
     return best, cols
 
 
-def main():
-    path = sys.argv[1]
+def verdict(path):
+    """Return (exit_code, reason, lines). The reason is the whole point: exit 1 and exit 2
+    are different failures and a caller that reads only zero-versus-nonzero loses that."""
     try:
         w, h, px = decode_png(path)
     except (OSError, ValueError, zlib.error) as exc:
-        print(f"invalid PNG: {exc}")
-        return 3
+        return 3, f"bad-file: {exc}", [f"invalid PNG: {exc}"]
     p5, p95, step = luminance_range(px)
     counts, floors = page_edges(w, h, px)
     page_ok = all(n >= f for n, f in zip(counts, floors))
-    print(f"frame={path} size={w}x{h}")
-    print(f"luminance p5={p5} p95={p95} step={step}")
-    print(f"page top_edges={counts[0]} bottom_edges={counts[1]} "
-          f"min_edges={floors[0]}/{floors[1]} verdict={'page' if page_ok else 'no page'}")
     box, cols = find_dialog(w, h, px, step)
-    print(f"dialog border_columns={len(cols)} candidates={cols[:12]}")
+    lines = [
+        f"frame={path} size={w}x{h}",
+        f"luminance p5={p5} p95={p95} step={step}",
+        f"page top_edges={counts[0]} bottom_edges={counts[1]} "
+        f"min_edges={floors[0]}/{floors[1]} verdict={'page' if page_ok else 'no page'}",
+        f"dialog border_columns={len(cols)} candidates={cols[:12]}",
+    ]
     if box:
-        print(f"dialog box x={box['xl']}..{box['xr']} y={box['y0']}..{box['y1']} "
-              f"width={box['xr'] - box['xl']} span={box['span']} "
-              f"inside={box['inside']:.1f} outside={box['outside']:.1f} delta={box['delta']:.1f}")
+        lines.append(f"dialog box x={box['xl']}..{box['xr']} y={box['y0']}..{box['y1']} "
+                     f"width={box['xr'] - box['xl']} span={box['span']} "
+                     f"inside={box['inside']:.1f} outside={box['outside']:.1f} "
+                     f"delta={box['delta']:.1f}")
     else:
-        print("dialog none")
+        lines.append("dialog none")
     if not page_ok:
-        print("verdict=fail reason=no-page: nothing drawn behind the box")
-        return 2
-    if box:
-        print("verdict=fail reason=dialog-over-page: a bright centred card sits on a drawn page")
-        return 1
-    print("verdict=pass reason=clean-page: page drawn, no centred card against its surround")
-    return 0
+        reason = "no-page: nothing drawn behind the box"
+        code = 2
+    elif box:
+        reason = "dialog-over-page: a bright centred card sits on a drawn page"
+        code = 1
+    else:
+        reason = "clean-page: page drawn, no centred card against its surround"
+        code = 0
+    lines.append(f"verdict={'pass' if code == 0 else 'fail'} reason={reason}")
+    lines.append("cannot_detect=" + CANNOT_DETECT)
+    return code, reason, lines
+
+
+def main():
+    code, _reason, lines = verdict(sys.argv[1])
+    print("\n".join(lines))
+    return code
 
 
 if __name__ == "__main__":

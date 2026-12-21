@@ -2,7 +2,19 @@
 """LLM-free GSI race checks: document rules + log/artifact evidence.
 Usage: check.py --side moos|ins --run <id> [--race RACE.md] [--log guest.log]
 Exit 0 pass, 1 fail, 2 usage/missing file (named error, no traceback)."""
-import argparse, pathlib, re, sys
+import argparse, importlib.util, pathlib, re, sys
+
+
+def load_frame_check():
+    """The frame verdict lives in its own file so it can be run on any PNG by hand; the suite
+    imports it rather than reimplementing it. Its exit code carries a reason, and the reason is
+    printed with the check: exit 1 (a card on a drawn page) and exit 2 (no page) are different
+    failures, and a reader that only tests zero-versus-nonzero collapses them."""
+    path = pathlib.Path(__file__).with_name("check-frame.py")
+    spec = importlib.util.spec_from_file_location("check_frame", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 ap = argparse.ArgumentParser()
 ap.add_argument("--side", required=True, choices=["moos", "ins"])
 ap.add_argument("--run", required=True)
@@ -37,12 +49,16 @@ png = pathlib.Path(a.png)
 if not png.exists():
     print(f"side={a.side} run={a.run} FAIL missing png: {a.png}"); sys.exit(2)
 checks.append(("frame-pixel", png.stat().st_size > 30000))  # calibrated: F/H ~42k pass, G ANR 16917 fail, I blank 7297 fail
+frame_code, frame_reason, _frame_lines = load_frame_check().verdict(png)
+checks.append(("frame-dialog", frame_code == 0, f"frame_exit={frame_code} reason={frame_reason}"))
 ms = pathlib.Path(a.milestones)
 if not ms.exists():
     print(f"side={a.side} run={a.run} FAIL missing milestones: {a.milestones}"); sys.exit(2)
 checks.append(("stream-milestones", bool(re.search(r"stream-gate .*starts=\d+ ends=0", ms.read_text()))))
 fails = 0
-for n, ok in checks:
-    print(f"side={a.side} run={a.run} artifact={a.log} {'PASS' if ok else 'FAIL'} {n}")
+for entry in checks:
+    n, ok = entry[0], entry[1]
+    detail = f" {entry[2]}" if len(entry) > 2 else ""
+    print(f"side={a.side} run={a.run} artifact={a.log} {'PASS' if ok else 'FAIL'} {n}{detail}")
     fails += 0 if ok else 1
 sys.exit(1 if fails else 0)

@@ -54,10 +54,7 @@ The three conditions that carry the verdict, in order:
 
 ## What it cannot detect
 
-It detects the shape, not the identity: a card that is not centred and inset (a bottom sheet, a
-toast, a status-bar alert, a notification shade) is not flagged, and a centred card is flagged
-whether or not it is an ANR dialog, so the output must be read as "a card sits on a drawn page",
-never as "the ANR is the cause".
+It detects the shape, not the identity: a card that is not centred and inset (a bottom sheet, a toast, a status-bar alert, a notification shade) is never flagged, and a centred card is flagged whether or not it is an ANR, so the output must be read as "a card sits on a drawn page", never as "the ANR is the cause".
 
 ## Running it
 
