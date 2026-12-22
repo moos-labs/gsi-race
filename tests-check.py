@@ -54,7 +54,7 @@ ap.add_argument("--race", default="RACE.md")
 ap.add_argument("--log", help="serial.log or the published console for this lane")
 ap.add_argument("--milestones", help="milestones.txt from the lane's out-control")
 ap.add_argument("--win-evidence", help="win-evidence.txt from the lane's out-control")
-ap.add_argument("--png", help="guest-settings.png; size>30000 and not ANR-sized")
+ap.add_argument("--png", help="guest-settings.png; frame-pixel passes on a drawn page (checker exit 0 or 1)")
 ap.add_argument("--artifact-dir", help="lane out-control directory; fills any input not given")
 ap.add_argument("--purpose", choices=["boot", "capture"], default="boot",
                 help="what this lane was for: boot (default), or capture, which makes the Settings "
@@ -455,9 +455,16 @@ if a.png:
         # page (wallpaper frame, run 50829786045). frame-pixel is the
         # structural verdict only; page content is frame-dialog's line.
         # Name that on the line so the two never collapse into one word.
-        add("frame-pixel", "PASS" if (_is_png and _complete and _dim_ok and png.stat().st_size > 30000) else "FAIL",
-            f"bytes={png.stat().st_size}" + _dim_note + " structural_only=yes page_verdict=frame-dialog" + ("" if _is_png else " reason=not_a_png") + ("" if _complete else " reason=invalid_png_chunk_chain_or_crc"))
+        # STEP-02: the page verdict is the frame verdict. The 30,000-byte floor is
+        # gone - it passed a 50338-byte ANR card drawn over a real page and could only
+        # fail an empty frame by luck of size, which is not a page test. A drawn page
+        # is exit 0 or 1 (clean, or a card on it); exit 2 is a card on nothing and
+        # exit 3 is a file that is not a readable PNG. No fixed byte threshold replaces
+        # it: the size of a frame says nothing about whether a page is on it.
         frame_code, frame_reason, _frame_lines = load_frame_check().verdict(png)
+        _page_ok = frame_code in (0, 1)
+        add("frame-pixel", "PASS" if (_is_png and _complete and _dim_ok and _page_ok) else "FAIL",
+            f"bytes={png.stat().st_size}" + _dim_note + f" page_exit={frame_code} page_verdict=frame-dialog" + ("" if _is_png else " reason=not_a_png") + ("" if _complete else " reason=invalid_png_chunk_chain_or_crc") + ("" if _page_ok else f" reason={frame_reason}"))
         add("frame-dialog", "PASS" if frame_code == 0 else "FAIL",
             f"frame_exit={frame_code} reason={frame_reason}")
     else:
