@@ -7,7 +7,7 @@ rc_all=0
 
 check() { # name expected_exit expected_reason_fragment
   name=$1; want_rc=$2; want_reason=$3
-  out=$(python3 "$here/check-frame.py" "$here/fixtures/$name" 2>&1)
+  out=$(python3 "$here/tests-check-frame.py" "$here/tests-fixtures-$name" 2>&1)
   rc=$?
   verdict=$(printf '%s\n' "$out" | grep '^verdict=' | tail -1)
   if [ "$rc" = "$want_rc" ] && printf '%s' "$verdict" | grep -q "reason=$want_reason"; then
