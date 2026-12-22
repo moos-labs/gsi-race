@@ -28,7 +28,7 @@ def load_frame_check():
     imports it rather than reimplementing it. Its exit code carries a reason, and the reason is
     printed with the check: exit 1 (a card on a drawn page) and exit 2 (no page) are different
     failures, and a reader that only tests zero-versus-nonzero collapses them."""
-    path = pathlib.Path(__file__).with_name("check-frame.py")
+    path = pathlib.Path(__file__).with_name("tests-check-frame.py")
     spec = importlib.util.spec_from_file_location("check_frame", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
